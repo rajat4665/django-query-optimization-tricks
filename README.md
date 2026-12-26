@@ -1,127 +1,119 @@
-<!-- wp:image {"sizeSlug":"large"} -->
-<figure class="wp-block-image size-large"><img src="https://images.unsplash.com/photo-1551288049-bebda4e38f71?ixid=MnwxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8&amp;ixlib=rb-1.2.1&amp;auto=format&amp;fit=crop&amp;w=1050&amp;q=80" alt=""/></figure>
-<!-- /wp:image -->
+# Django Query Optimization: Fixing N+1 Queries
 
-<!-- wp:heading -->
-<h2>Introduction:</h2>
-<!-- /wp:heading -->
+[![tests](https://github.com/rajat4665/django-query-optimization-tricks/actions/workflows/tests.yml/badge.svg)](https://github.com/rajat4665/django-query-optimization-tricks/actions/workflows/tests.yml)
 
-<!-- wp:paragraph -->
-<p>Hi readers, I hope you guys are doing good and safe, Today i came up with new topic of Django framework. As i wrote many i article on Django framework , well if you are new you can see my previous post about Django framework. This framework written in python language and its very secure even some famous websites such as Instagram, Reddit and even Nasa's website itself developed in this framework because it comes with a lot of per-build features such as Admin pannel, ORM queryset and generic methods which save lot of time and make web development process extremely fast. But when we develop a web app which have large database and thousands of daily visitors . So in that cases database queries optimization is like a oxygen, if don't your web server can't handle this much load and eventually down. For tackling these kind of problems optimization act as a lifesaver. </p>
-<!-- /wp:paragraph -->
+A small Django REST Framework project that shows how to find N+1 queries, fix them with `select_related`, `prefetch_related`, `Prefetch` and `annotate`, and stop them coming back with `assertNumQueries` tests.
 
-<!-- wp:paragraph -->
-<p> </p>
-<!-- /wp:paragraph -->
+Tested on Django 5.2 LTS and 6.1.
 
-<!-- wp:heading {"level":3} -->
-<h3>Requirements:</h3>
-<!-- /wp:heading -->
+## Results
 
-<!-- wp:list -->
-<ul><li>Python 3</li><li>Django 2.2</li><li>Django rest framework</li><li>Django debug toolbar</li></ul>
-<!-- /wp:list -->
+One page of 20 stores, 5 books per store, SQLite:
 
-<!-- wp:heading -->
-<h2>what you will learn from this tutorial:</h2>
-<!-- /wp:heading -->
+| Endpoint | Technique | Queries | Time |
+|---|---|---:|---:|
+| `/stores/` | None (N+1) | 122 | 19.1 ms |
+| `/stores_opt_v1/` | `Prefetch` + `select_related` | **3** | 2.8 ms |
+| `/stores/premium/` | Filtered `Prefetch` with `to_attr` | **3** | 2.0 ms |
+| `/stores/summary/naive/` | `.count()` per store (N+1) | 22 | 4.4 ms |
+| `/stores/summary/` | `annotate` | **2** | 0.9 ms |
 
-<!-- wp:list -->
-<ul><li>rest API development with Django rest frame work</li><li>optimizing database queries using select_related and prefetch_related</li><li>play with Django Queryset </li><li>Using Django generic methods</li></ul>
-<!-- /wp:list -->
+Query counts are the same on every machine; times are not. Run `python manage.py compare_queries` to get your own.
 
-<!-- wp:heading -->
-<h2>Database structure</h2>
-<!-- /wp:heading -->
+## Quick start
 
-<!-- wp:paragraph -->
-<p>For this implementation i used SQLite relational database, Which have three tables  Publisher, Book, Store each of them is related using Foreign key and many to many relation.</p>
-<!-- /wp:paragraph -->
+Needs Python 3.10+ (3.12+ for Django 6).
 
-<!-- wp:paragraph -->
-<p>As you can see in the bellow image Store table is connected with book table using many to many relationship and Book table further connected with Publisher using foreignkey  (one to many relation ship).</p>
-<!-- /wp:paragraph -->
+```bash
+git clone https://github.com/rajat4665/django-query-optimization-tricks.git
+cd django-query-optimization-tricks/orm_query_tricks
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
 
-<!-- wp:paragraph -->
-<p>I pre populated database for this query optimization testing, I user faker module to insert fake data. you guys can view this database's data by its <strong>admin pane  </strong>or you guys can view this db.slite3 file using sql browser.</p>
-<!-- /wp:paragraph -->
+python manage.py migrate
+python manage.py seed_demo
+python manage.py compare_queries
+python manage.py runserver
+```
 
-<!-- wp:paragraph -->
-<p>admin panel link => 127.0.0.1:8000/admin/</p>
-<!-- /wp:paragraph -->
+Open <http://127.0.0.1:8000/stores/> and check the SQL panel in Django Debug Toolbar.
 
-<!-- wp:paragraph -->
-<p>username = admin</p>
-<!-- /wp:paragraph -->
+## Data model
 
-<!-- wp:paragraph -->
-<p>password = admin</p>
-<!-- /wp:paragraph -->
+```
+Publisher 1 ──── * Book * ──── * Store
+          ForeignKey     ManyToMany
+```
 
-<!-- wp:image {"id":230,"width":840,"height":581,"sizeSlug":"large","linkDestination":"none"} -->
-<figure class="wp-block-image size-large is-resized"><img src="https://getpython.files.wordpress.com/2021/07/screenshot-from-2021-07-08-23-06-33.png?w=1024" alt="" class="wp-image-230" width="840" height="581"/></figure>
-<!-- /wp:image -->
+## 1. The N+1 problem
 
-<!-- wp:heading -->
-<h2>how to run this code:</h2>
-<!-- /wp:heading -->
+```python
+queryset = Store.objects.order_by("id")
+```
 
-<!-- wp:list -->
-<ul><li>clone or download it from <a rel="noreferrer noopener" href="https://github.com/rajat4665/django-query-optimization-tricks" data-type="URL" data-id="https://github.com/rajat4665/django-query-optimization-tricks" target="_blank">my github rep</a><a href="https://github.com/rajat4665/django-query-optimization-tricks" data-type="URL" data-id="https://github.com/rajat4665/django-query-optimization-tricks" target="_blank" rel="noreferrer noopener">o</a></li><li>install requirements.txt file using this cmd <em>(<strong>pip3 install requirements.txt</strong></em> )</li><li>run this project using this cmd (<em><strong>python3 manage.py runserve</strong></em>r )</li></ul>
-<!-- /wp:list -->
+The serializer nests books and publishers, so Django runs 1 pagination count + 1 query for stores + 20 for books + 100 for publishers = **122 queries**.
 
-<!-- wp:heading -->
-<h2>With and without optimization:</h2>
-<!-- /wp:heading -->
+## 2. `Prefetch` with `select_related`
 
-<!-- wp:image {"id":232,"sizeSlug":"large","linkDestination":"none"} -->
-<figure class="wp-block-image size-large"><img src="https://getpython.files.wordpress.com/2021/07/screenshot-from-2021-07-08-23-13-29.png?w=1024" alt="" class="wp-image-232"/></figure>
-<!-- /wp:image -->
+```python
+Store.objects.order_by("id").prefetch_related(
+    Prefetch("books", queryset=Book.objects.select_related("publisher"))
+)
+```
 
-<!-- wp:paragraph -->
-<p>As you guys can see I have created two classes here one is normal StoreList which render data without and optimization and another class named as OptimizedStoreList where I used prefetch_related and select_related methods for obtaining data without any database query.</p>
-<!-- /wp:paragraph -->
+- `select_related` follows a `ForeignKey` or `OneToOneField` with a SQL `JOIN`.
+- `prefetch_related` loads many-to-many and reverse relations in one extra query, then matches rows in Python.
 
-<!-- wp:paragraph -->
-<p>For viewing number of queries i used Django debug toolbar , which is Django profiler, it depicts us various details such as number of database queries, computation time, cache and signal requests for specific page. Sounds interesting ? you guys can explore it from <a rel="noreferrer noopener" href="https://django-debug-toolbar.readthedocs.io/en/latest/" data-type="URL" data-id="https://django-debug-toolbar.readthedocs.io/en/latest/" target="_blank"> official docs</a>.</p>
-<!-- /wp:paragraph -->
+That is **3 queries**, however many books each store has.
 
-<!-- wp:paragraph -->
-<p>select_related and prefetch_related queryset's methods which allow us to take relational db data in a same query.<br>-- for ForeignKey relationship we use select_related method<br>-- for ManyToManyField relationship we use prefetch_related method</p>
-<!-- /wp:paragraph -->
+## 3. Filter inside the prefetch
 
-<!-- wp:paragraph -->
-<p>For StoreList with this default query set it shows <strong><em>185 databases queries which take 55.45ms</em></strong> time in my local system.</p>
-<!-- /wp:paragraph -->
+Calling `store.books.filter(...)` ignores the prefetched rows and queries again for each store. Filter in the `Prefetch` instead:
 
-<!-- wp:image {"id":234,"sizeSlug":"large","linkDestination":"none"} -->
-<figure class="wp-block-image size-large"><img src="https://getpython.files.wordpress.com/2021/07/screenshot-from-2021-07-08-23-26-07.png?w=1024" alt="" class="wp-image-234"/></figure>
-<!-- /wp:image -->
+```python
+Prefetch(
+    "books",
+    queryset=Book.objects.filter(price__gte=200).select_related("publisher"),
+    to_attr="premium_books",
+)
+```
 
-<!-- wp:paragraph -->
-<p></p>
-<!-- /wp:paragraph -->
+## 4. Aggregate in the database
 
-<!-- wp:paragraph -->
-<p>For OptimizedStoreList, here I used select related and prefetch related and the number of database queries reduced to 5 from 185.</p>
-<!-- /wp:paragraph -->
+If you only need a count or an average, don't load the related rows:
 
-<!-- wp:image {"id":235,"sizeSlug":"large","linkDestination":"none"} -->
-<figure class="wp-block-image size-large"><img src="https://getpython.files.wordpress.com/2021/07/screenshot-from-2021-07-08-23-28-05.png?w=1024" alt="" class="wp-image-235"/></figure>
-<!-- /wp:image -->
+```python
+Store.objects.annotate(
+    book_count=Count("books"),
+    average_price=Avg("books__price"),
+)
+```
 
-<!-- wp:paragraph -->
-<p></p>
-<!-- /wp:paragraph -->
+Take care when you aggregate over two different to-many relations in one query: the joins multiply rows. Use `Count(..., distinct=True)` or a subquery there.
 
-<!-- wp:paragraph -->
-<p></p>
-<!-- /wp:paragraph -->
+## 5. Lock it in with a test
 
-<!-- wp:heading -->
-<h2>Conclusion:</h2>
-<!-- /wp:heading -->
+```python
+def test_optimized_list(self):
+    with self.assertNumQueries(3):
+        self.client.get(reverse("store_list_optimize_v1"))
+```
 
-<!-- wp:paragraph -->
-<p>If you guys developing big application and big database spend your time on query optimization it is totally worth it and it will improve your app speed and reduce computation cost. </p>
-<!-- /wp:paragraph -->
+The [test suite](orm_query_tricks/app1/tests.py) also raises the number of books per store from 5 to 25 and checks that the count stays at 3. It confirms that the slow and fast endpoints return identical data too.
+
+```bash
+python manage.py test
+```
+
+## Which one should I use?
+
+| You need | Use |
+|---|---|
+| A `ForeignKey` or `OneToOneField` object | `select_related` |
+| Many-to-many or reverse related objects | `prefetch_related` |
+| A filtered or nested set of related objects | `Prefetch` |
+| Only a count, sum or average | `annotate` |
+
+## Author
+
+Rajat Sharma, Senior Backend Engineer: [GitHub](https://github.com/rajat4665) · [LinkedIn](https://www.linkedin.com/in/rajat-sharma-dev/) · [Portfolio](https://rajat4665.github.io/rajat_portfolio/)

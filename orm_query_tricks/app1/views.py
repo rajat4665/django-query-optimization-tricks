@@ -1,39 +1,57 @@
+from django.db.models import Avg, Count, Prefetch
 from rest_framework import generics
-from django.db.models import Prefetch
 
-from .models import (Publisher, Book, Store)
-from app1.serializers import StoreSerializer
+from .models import Book, Store
+from .serializers import (
+    NaiveStoreSummarySerializer,
+    PremiumStoreSerializer,
+    StoreSerializer,
+    StoreSummarySerializer,
+)
+
+PREMIUM_PRICE = 200
 
 
-class StoreList(generics.ListCreateAPIView):
-    """
-    This is the normal method, where django queryset will take extra db hits for all relational columns
-    i have used django debug toolbar for monitoring the number of queries
-    with this default query set it shows 185 databases queries which take 59.01ms time in my local
-    I have used django rest_framework pagination so it return only first 20 stores data
-    """
-    queryset = Store.objects.all()
+class StoreList(generics.ListAPIView):
+    """N+1 on purpose: one query per store, then one per book."""
+
+    queryset = Store.objects.order_by("id")
     serializer_class = StoreSerializer
 
 
-class OptimizedStoreList(generics.ListCreateAPIView):
-    """
-    this is pro method, where we are using select_related and prefetch_related queryset's methods which allow us to take relational db data in a same query.
-    -- for ForeignKey relationship we use select_related method
-    -- for ManyToManyField relationship we use prefetch_related method
-    as you guys can see i overwrite the get_queryset method and applied the select_related and prefetch_related method
-    In the result my numner of database queries reduced to 5 from 185 and the computaion time reduced 2.58ms from 59.01ms
-    In the big scale application these kind of optimization plays very crusical role and boost your app speed significantly
-    I have used django rest_framework pagination so it return only first 20 stores data
+class OptimizedStoreList(generics.ListAPIView):
+    """Same response as StoreList, with a fixed number of queries."""
 
-    """
-    queryset = Store.objects.all()
+    queryset = Store.objects.order_by("id").prefetch_related(
+        Prefetch("books", queryset=Book.objects.select_related("publisher"))
+    )
     serializer_class = StoreSerializer
 
-    def get_queryset(self):
-        return Store.objects.prefetch_related(
-            Prefetch(
-                'books',
-                queryset= Book.objects.select_related('publisher')
-            )
+
+class PremiumStoreList(generics.ListAPIView):
+    """Filter related rows in the prefetch, not with .filter() per store."""
+
+    queryset = Store.objects.order_by("id").prefetch_related(
+        Prefetch(
+            "books",
+            queryset=Book.objects.filter(price__gte=PREMIUM_PRICE).select_related("publisher"),
+            to_attr="premium_books",
         )
+    )
+    serializer_class = PremiumStoreSerializer
+
+
+class NaiveStoreSummaryList(generics.ListAPIView):
+    """N+1 on purpose: .count() runs once per store."""
+
+    queryset = Store.objects.order_by("id")
+    serializer_class = NaiveStoreSummarySerializer
+
+
+class StoreSummaryList(generics.ListAPIView):
+    """Let the database aggregate instead of loading or counting per store."""
+
+    queryset = Store.objects.annotate(
+        book_count=Count("books"), average_price=Avg("books__price")
+    ).order_by("id")
+    serializer_class = StoreSummarySerializer

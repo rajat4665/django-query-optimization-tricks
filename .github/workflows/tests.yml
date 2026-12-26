@@ -1,0 +1,23 @@
+name: tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - {python: "3.12", django: "5.2"}
+          - {python: "3.13", django: "6.1"}
+    defaults:
+      run:
+        working-directory: orm_query_tricks
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -r requirements.txt "Django~=${{ matrix.django }}.0"
+      - run: python manage.py makemigrations --check --dry-run
+      - run: python manage.py test
